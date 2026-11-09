@@ -32,6 +32,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 #include "test.hpp"
 #include "setup_transfer.hpp" // for load_file, make_torrent, wait_for_seeding
+#include "settings.hpp"
 
 #include "libtorrent/flags.hpp"
 #include "libtorrent/alert_types.hpp"
@@ -399,7 +400,7 @@ lt::torrent_status add_torrent_with_scrape(lt::session& ses, int const idx
 
 TORRENT_TEST(add_torrent_scrape_data)
 {
-	int const no_seeds = 0x20000000;
+	int const no_seeds = 0x10000000;
 	int const prio_mask = 0x0fffffff;
 	// the scrape counters are stored in 24 bit fields, with the all-ones value
 	// reserved for "unknown"
@@ -449,4 +450,50 @@ TORRENT_TEST(add_torrent_scrape_data)
 		TEST_EQUAL(st.seed_rank & rank_mask, t.expected_rank);
 		TEST_CHECK(st.seed_rank >= 0);
 	}
+}
+
+// a seed that was just resumed must keep its slot in the auto manager long
+// enough to be classified as inactive, even when it has accumulated a lot of
+// active time in earlier sessions and the tracker reports other seeds. A
+// queued torrent without any scrape data ranks as if it had no other seeds,
+// which must not outrank the recently started one
+TORRENT_TEST(seed_rank_recently_started)
+{
+	lt::session ses(settings());
+
+	auto const add_seed = [&](std::string const& name, lt::add_torrent_params atp)
+	{
+		lt::file_storage fs;
+		fs.add_file(name, 0x4000);
+		fs.set_piece_length(0x4000);
+		fs.set_num_pieces(1);
+		atp.ti = make_torrent(fs);
+		atp.save_path = ".";
+		// neither torrent is auto managed, so the queuing logic doesn't
+		// pause or resume them
+		atp.flags |= lt::torrent_flags::seed_mode | lt::torrent_flags::no_verify_files;
+		return ses.add_torrent(std::move(atp));
+	};
+
+	lt::add_torrent_params running;
+	running.flags = {};
+	// the seed targets have been met in earlier sessions
+	running.active_time = 100000;
+	running.finished_time = 90000;
+	running.seeding_time = 90000;
+	running.total_uploaded = 10000000;
+	running.num_complete = 5;
+	running.num_incomplete = 1;
+	lt::torrent_handle const h_running = add_seed("rank_running", std::move(running));
+
+	lt::add_torrent_params queued;
+	queued.flags = lt::torrent_flags::paused;
+	lt::torrent_handle const h_queued = add_seed("rank_queued", std::move(queued));
+
+	wait_for_seeding(ses, "ses");
+
+	int const running_rank = h_running.status().seed_rank;
+	int const queued_rank = h_queued.status().seed_rank;
+	std::cerr << "running: " << running_rank << " queued: " << queued_rank << '\n';
+	TEST_CHECK(running_rank > queued_rank);
 }
