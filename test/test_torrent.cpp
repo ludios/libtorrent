@@ -983,4 +983,5 @@ TORRENT_TEST(web_seed_ssrf_query_string)
 {
 	TEST_CHECK(web_seed_ssrf_blocked("http://127.0.0.1:1/file?x=1"));
 	TEST_CHECK(web_seed_ssrf_blocked("http://[::1]:1/file?x=1"));
+	TEST_CHECK(web_seed_ssrf_blocked("http://[::ffff:127.0.0.1]:1/file?x=1"));
 }
