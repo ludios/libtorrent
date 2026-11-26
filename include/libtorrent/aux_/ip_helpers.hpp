@@ -49,6 +49,12 @@ namespace aux {
 	TORRENT_EXTRA_EXPORT bool is_teredo(address const& addr);
 	TORRENT_EXTRA_EXPORT bool is_ip_address(std::string const& host);
 
+	// returns true if connecting to this address reaches the local host. This is
+	// the case for loopback addresses as well as the unspecified address (0.0.0.0
+	// or ::), which connect() treats as the local host on Linux and some other
+	// systems
+	TORRENT_EXTRA_EXPORT bool is_local_host(address const& a);
+
 	// internal
 	template <typename Endpoint>
 	bool is_v4(Endpoint const& ep)

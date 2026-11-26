@@ -946,9 +946,9 @@ TORRENT_TEST(resume_keeps_user_rename_to_original_duplicate_name)
 
 namespace {
 
-// returns true if the web seed was rejected by the SSRF mitigation (rather
-// than being connected to)
-bool web_seed_ssrf_blocked(std::string const& url)
+// returns true if the web seed was rejected with the given error (rather than
+// being connected to)
+bool web_seed_rejected(std::string const& url, lt::error_code const& error)
 {
 	settings_pack pack = settings();
 	pack.set_bool(settings_pack::ssrf_mitigation, true);
@@ -970,7 +970,7 @@ bool web_seed_ssrf_blocked(std::string const& url)
 		for (alert const* a : alerts)
 		{
 			auto const* usa = alert_cast<url_seed_alert>(a);
-			if (usa && usa->error == lt::errors::ssrf_mitigation) return true;
+			if (usa && usa->error == error) return true;
 		}
 	}
 	return false;
@@ -981,7 +981,16 @@ bool web_seed_ssrf_blocked(std::string const& url)
 // a web seed on the local network may not use query string parameters
 TORRENT_TEST(web_seed_ssrf_query_string)
 {
-	TEST_CHECK(web_seed_ssrf_blocked("http://127.0.0.1:1/file?x=1"));
-	TEST_CHECK(web_seed_ssrf_blocked("http://[::1]:1/file?x=1"));
-	TEST_CHECK(web_seed_ssrf_blocked("http://[::ffff:127.0.0.1]:1/file?x=1"));
+	TEST_CHECK(web_seed_rejected("http://127.0.0.1:1/file?x=1", errors::ssrf_mitigation));
+	TEST_CHECK(web_seed_rejected("http://[::1]:1/file?x=1", errors::ssrf_mitigation));
+	TEST_CHECK(web_seed_rejected("http://[::ffff:127.0.0.1]:1/file?x=1", errors::ssrf_mitigation));
+}
+
+// connecting to the unspecified address reaches the local host, it must not be
+// mistaken for the placeholder address used when the proxy resolves hostnames
+TORRENT_TEST(web_seed_unspecified_address)
+{
+	TEST_CHECK(web_seed_rejected("http://0.0.0.0:1/file", errors::banned_by_ip_filter));
+	TEST_CHECK(web_seed_rejected("http://[::]:1/file", errors::banned_by_ip_filter));
+	TEST_CHECK(web_seed_rejected("http://[::ffff:0.0.0.0]:1/file", errors::banned_by_ip_filter));
 }
