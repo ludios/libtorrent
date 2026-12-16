@@ -1,7 +1,15 @@
 # The qBittorrent host is a Skylake Xeon
 
-The machine that runs the user's qBittorrent (and so this libtorrent) is a Xeon from 2018: Skylake-era, with AVX2 and one store port, and without the SHA extensions. As of 2026-11-26, it wasn't reachable from xclank. xclank (Ryzen 9 9950X3D) and aclank (Ryzen 9 9955HX) are both Zen 5, with SHA-NI.
+The machine that runs the user's qBittorrent (and so this libtorrent) is a Xeon from 2018: Skylake-era, with AVX2 and without the SHA extensions. Its exact model isn't recorded here. As of 2026-11-26, it wasn't reachable from xclank. xclank (Ryzen 9 9950X3D) and aclank (Ryzen 9 9955HX) are both Zen 5, with SHA-NI.
 
-So benchmarks on xclank or aclank hide costs that the Xeon has: without SHA-NI, SHA-1 costs 2-3x more per byte, and partial-register writes cost more on Skylake. For performance work, ask the user for per-thread profiles from the Xeon (libtorrent's threads are named `lt-net-thread`, `lt-disk-thread` and `lt-hash-thread` since b993fbb8a7bb, "Name libtorrent's threads with at most 15 bytes, which Linux keeps"), and treat `llvm-mca -mcpu=skylake` only as a rough estimate.
+So benchmarks on xclank or aclank can hide costs that the Xeon has, such as SHA-1 and SHA-256 without SHA-NI. For performance work, ask the user for per-thread profiles from the Xeon, and treat `llvm-mca -mcpu=skylake` (`skylake-avx512` if the Xeon has AVX-512) only as a rough estimate.
 
-See also "Keep RC4 for all of a connection's data.md".
+Since b993fbb8a7bb ("Name libtorrent's threads with at most 15 bytes, which Linux keeps"), libtorrent's threads have these names:
+
+- `lt-net-thread`: the network thread, and each thread that it starts, such as asio's thread that resolves host names.
+- `lt-disk-thread`: mmap_disk_io's disk threads, which also hash each piece as it downloads.
+- `lt-hash-thread`: mmap_disk_io's hashing pool, which only checks a torrent's files and runs `set_piece_hashes()`.
+
+qBittorrent's disk I/O types "Default" (on a 64-bit system), "Memory mapped files" and "Simple pread/pwrite" use mmap_disk_io. With "POSIX-compliant" (posix_disk_io), the network thread does the disk I/O and the hashing itself.
+
+See also "Keep RC4 for all of an encrypted connection's data.md".
