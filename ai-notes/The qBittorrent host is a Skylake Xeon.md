@@ -4,7 +4,7 @@ The machine that runs the user's qBittorrent (and so this libtorrent) is a Xeon 
 
 So benchmarks on xclank or aclank can hide costs that the Xeon has, such as SHA-1 and SHA-256 without SHA-NI. For performance work, ask the user for per-thread profiles from the Xeon, and treat `llvm-mca -mcpu=skylake` (`skylake-avx512` if the Xeon has AVX-512) only as a rough estimate.
 
-Since b993fbb8a7bb ("Name libtorrent's threads with at most 15 bytes, which Linux keeps"), libtorrent's threads have these names:
+Since 65a9f0d322fb ("Name libtorrent's threads with at most 15 bytes, which Linux keeps"), libtorrent's threads have these names:
 
 - `lt-net-thread`: the network thread, and each thread that it starts, such as asio's thread that resolves host names.
 - `lt-disk-thread`: mmap_disk_io's disk threads, which also hash each piece as it downloads.
