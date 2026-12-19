@@ -4,4 +4,4 @@ qBittorrent (upstream's, not only the user's fork) sets `allowed_enc_level = pe_
 
 On 2026-11-26, the user chose to keep this rather than allow `pe_both`, under which an encrypted connection may continue in plaintext after its handshake: obfuscating the whole stream matters more to them than what RC4 costs the network thread. In a perf top of the Xeon downloading many torrents at once (see "The qBittorrent host is a Skylake Xeon.md"), `rc4_handler::decrypt()` had 4.3% of the cycle samples.
 
-So don't propose dropping RC4 to save CPU; make RC4 itself cheaper instead, as 717eb93649a1 ("XOR 8 bytes of RC4 keystream into a buffer at a time") did after that perf top.
+So don't propose dropping RC4 to save CPU; make RC4 itself cheaper instead, as the fork's commit "XOR 8 bytes of RC4 keystream into a buffer at a time" did after that perf top.
