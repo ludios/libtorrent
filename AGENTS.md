@@ -62,6 +62,8 @@ If git objects are broken: don't investigate, just try again in 7 seconds; if st
 
 Use `rg` in various ways until you know you need the rest of the file.
 
+Spending tokens is fine where there's some obvious way to parallelize work without reducing quality: go wild with subagents.
+
 If you're Claude and are spending a lot of time in hairy / complex code, ask Astra for help, with `run_in_background` (Astra can take several minutes):
 
 	codex exec -c model="gpt-6.3-astra" -c model_reasoning_effort="xhigh" -s read-only - 2> LOG_FILE <<'EOF'
@@ -103,7 +105,7 @@ Try writing a function in different ways and see which version is better.
 
 Sometimes a program can log or assert to generate interesting observations which feed into further development of the program. We do our own science on the outputs later to improve the program.
 
-When there are multiple good ways to implement something, especially involving state or the definition of a type: please ask the user. User loves AskUserQuestion, but please explain the problem correctly in the regular session before asking the question.
+AskUserQuestion: if not requesting permission or what the user saw or did, try to first resolve the decision yourself using the `think-and-decide` skill.
 
 # This fork
 
