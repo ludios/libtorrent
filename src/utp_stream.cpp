@@ -2325,6 +2325,20 @@ void utp_socket_impl::incoming(std::uint8_t const* buf, int size, packet_ptr p
 
 	TORRENT_ASSERT(m_read_buffer_size == 0);
 
+	// append a small payload to the last packet, if it fits. In a packet of its
+	// own, the payload could take many times its size, but only its size counts
+	// against m_receive_buffer_capacity
+	packet* const last = m_receive_buffer.empty() ? nullptr : m_receive_buffer.back().get();
+	if (last && size <= last->allocated - last->size)
+	{
+		std::memcpy(last->buf + last->size, p ? p->buf + p->header_size : buf
+			, aux::numeric_cast<std::size_t>(size));
+		last->size += std::uint16_t(size);
+		m_receive_buffer_size += size;
+		release_packet(std::move(p));
+		return;
+	}
+
 	if (!p)
 	{
 		TORRENT_ASSERT(buf);

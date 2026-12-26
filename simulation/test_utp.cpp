@@ -412,3 +412,84 @@ TORRENT_TEST(utp_close_with_reordered_packets)
 
 	sim.run();
 }
+
+// while a download limit keeps the session from reading, the payload of small
+// packets shares buffers. The session must not drop any of it (this peer doesn't
+// resend) and must read it back in order
+TORRENT_TEST(utp_small_packets_slow_reader)
+{
+	sim::default_config cfg;
+	sim::simulation sim{cfg};
+	sim::asio::io_context ios(sim, lt::make_address_v4("50.0.0.1"));
+	lt::session_proxy zombie;
+	lt::add_torrent_params params;
+	lt::settings_pack pack = settings();
+	pack.set_int(settings_pack::download_rate_limit, 5000);
+	std::shared_ptr<lt::session> ses = utp_session(ios, pack, params);
+	raw_utp_peer peer(sim);
+
+	// a handshake, then HAVE messages. If one byte is lost or moved, the session
+	// can't parse the messages after it
+	int const num_have = 6000;
+	int const num_pieces = params.ti->num_pieces();
+	std::string stream = "\x13" "BitTorrent protocol";
+	stream.append(8, '\0');
+	stream += params.ti->info_hashes().v1.to_string();
+	stream.append(20, 'p');
+	for (int i = 0; i < num_have; ++i)
+	{
+		stream.append("\0\0\0\x05\x04\0\0\0", 8);
+		stream += char(i % num_pieces);
+	}
+
+	sim::timer t1(sim, lt::seconds(1), [&](boost::system::error_code const&)
+	{ peer.connect(); });
+
+	// send 1 to 30 bytes per packet, one packet per millisecond
+	int seq_nr = 1;
+	std::size_t sent = 0;
+	sim::asio::high_resolution_timer send_timer(ios);
+	std::function<void(boost::system::error_code const&)> send_next
+		= [&](boost::system::error_code const& ec)
+	{
+		if (ec || sent == stream.size()) return;
+		std::size_t const size = std::min(std::size_t(seq_nr % 30 + 1), stream.size() - sent);
+		peer.send_data(++seq_nr, {stream.data() + sent, stream.data() + sent + size});
+		sent += size;
+		send_timer.expires_after(lt::milliseconds(1));
+		send_timer.async_wait(send_next);
+	};
+	send_timer.expires_after(lt::seconds(2));
+	send_timer.async_wait(send_next);
+
+	std::int64_t received = 0;
+	auto on_alert = [&](lt::session&, lt::alert const* a)
+	{
+		if (auto const* ss = alert_cast<session_stats_alert>(a))
+			received = ss->counters()[lt::find_metric_idx("ses.num_incoming_have")];
+	};
+	print_alerts(*ses, on_alert);
+
+	sim::timer t2(sim, lt::seconds(6), [&](boost::system::error_code const&)
+	{
+		// everything is ACKed, although the session has read only some of it
+		TEST_EQUAL(sent, stream.size());
+		TEST_EQUAL(int(peer.last.ack_nr), seq_nr);
+		ses->post_session_stats();
+	});
+	sim::timer t3(sim, lt::seconds(7), [&](boost::system::error_code const&)
+	{ TEST_CHECK(received < num_have / 2); });
+
+	sim::timer t4(sim, lt::seconds(60), [&](boost::system::error_code const&)
+	{ ses->post_session_stats(); });
+	sim::timer t5(sim, lt::seconds(61), [&](boost::system::error_code const&)
+	{
+		TEST_EQUAL(received, num_have);
+		TEST_CHECK(!peer.received_fin);
+		zombie = ses->abort();
+		ses.reset();
+		peer.close();
+	});
+
+	sim.run();
+}
