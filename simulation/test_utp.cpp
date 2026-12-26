@@ -41,12 +41,16 @@ POSSIBILITY OF SUCH DAMAGE.
 #include "utils.hpp"
 #include "setup_swarm.hpp"
 #include "settings.hpp"
+#include "create_torrent.hpp"
+#include <array>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <tuple>
 #include <vector>
 
 #include "simulator/packet.hpp"
+#include "simulator/utils.hpp" // for timer
 
 using namespace lt;
 
@@ -106,6 +110,101 @@ std::vector<std::int64_t> utp_test(sim::configuration& cfg, int send_buffer_size
 			return false;
 		});
 	return cnt;
+}
+
+// a uTP peer that sends exactly the packets that a test tells it to, to a
+// session at 50.0.0.1:6881. It never resends anything. It ACKs the data that
+// the session sends, but not its FIN
+struct raw_utp_peer
+{
+	explicit raw_utp_peer(sim::simulation& sim)
+		: m_ios(sim, lt::make_address_v4("60.0.0.1"))
+		, m_sock(m_ios)
+	{
+		m_sock.open(sim::asio::ip::udp::v4());
+		m_sock.bind(sim::asio::ip::udp::endpoint(sim::asio::ip::address_v4::any(), 4444));
+		m_sock.non_blocking(true);
+		receive();
+	}
+
+	void connect() { send(lt::aux::ST_SYN, connection_id, 1, {}); }
+
+	// seq_nr of the first data packet is 2
+	void send_data(int const seq_nr, std::vector<char> const& payload)
+	{ send(lt::aux::ST_DATA, connection_id + 1, seq_nr, payload); }
+
+	void close() { m_sock.close(); }
+
+	// the header of the last packet that the session sent
+	lt::aux::utp_header last{};
+	bool received_fin = false;
+
+private:
+
+	static constexpr int connection_id = 100;
+
+	void send(int const type, int const id, int const seq_nr, std::vector<char> const& payload)
+	{
+		lt::aux::utp_header h{};
+		h.type_ver = std::uint8_t((type << 4) | 1);
+		h.connection_id = std::uint16_t(id);
+		h.wnd_size = 1024 * 1024;
+		h.seq_nr = std::uint16_t(seq_nr);
+		h.ack_nr = m_ack_nr;
+		std::vector<char> packet(sizeof(h));
+		std::memcpy(packet.data(), &h, sizeof(h));
+		packet.insert(packet.end(), payload.begin(), payload.end());
+		m_sock.send_to(sim::asio::buffer(packet)
+			, sim::asio::ip::udp::endpoint(lt::make_address_v4("50.0.0.1"), 6881));
+		m_seq_nr = seq_nr;
+	}
+
+	void receive()
+	{
+		m_sock.async_receive_from(sim::asio::buffer(m_buffer), m_from
+			, [this](boost::system::error_code const& ec, std::size_t const bytes)
+		{
+			if (ec) return;
+			TEST_CHECK(bytes >= sizeof(last));
+			std::memcpy(&last, m_buffer.data(), sizeof(last));
+
+			// the ACK of our SYN has the seq_nr of the session's first data packet
+			if (!m_connected) m_ack_nr = std::uint16_t(last.seq_nr - 1);
+			m_connected = true;
+
+			if (last.get_type() == lt::aux::ST_FIN) received_fin = true;
+			if (last.get_type() == lt::aux::ST_DATA)
+			{
+				if (last.seq_nr == std::uint16_t(m_ack_nr + 1)) ++m_ack_nr;
+				send(lt::aux::ST_STATE, connection_id + 1, m_seq_nr, {});
+			}
+			receive();
+		});
+	}
+
+	sim::asio::io_context m_ios;
+	sim::asio::ip::udp::socket m_sock;
+	sim::asio::ip::udp::endpoint m_from;
+	std::array<char, 1500> m_buffer;
+	bool m_connected = false;
+	int m_seq_nr = 0;
+	std::uint16_t m_ack_nr = 0;
+};
+
+// starts a session at 50.0.0.1:6881 that only speaks uTP and downloads a
+// torrent, whose parameters it returns in params
+std::shared_ptr<lt::session> utp_session(sim::asio::io_context& ios
+	, lt::settings_pack pack, lt::add_torrent_params& params)
+{
+	pack.set_str(settings_pack::listen_interfaces, "50.0.0.1:6881");
+	utp_only(pack);
+	auto ses = std::make_shared<lt::session>(pack, ios);
+
+	params = ::create_torrent(0, false);
+	params.flags &= ~torrent_flags::auto_managed;
+	params.flags &= ~torrent_flags::paused;
+	ses->async_add_torrent(params);
+	return ses;
 }
 }
 
@@ -260,3 +359,56 @@ TORRENT_TEST(utp_small_kernel_send_buf)
 	TEST_EQUAL(metric(cnt, "utp.utp_redundant_pkts_in"), 0);
 }
 
+
+// a peer frees the packets that we SACK, so it can't resend them. If we close the
+// connection while there is a gap before them, we must still ACK them once the
+// gap is filled. Otherwise the peer ignores our FIN
+TORRENT_TEST(utp_close_with_reordered_packets)
+{
+	sim::default_config cfg;
+	sim::simulation sim{cfg};
+	sim::asio::io_context ios(sim, lt::make_address_v4("50.0.0.1"));
+	lt::session_proxy zombie;
+	lt::add_torrent_params params;
+	std::shared_ptr<lt::session> ses = utp_session(ios, settings(), params);
+	print_alerts(*ses);
+	raw_utp_peer peer(sim);
+	std::vector<char> const payload(500, 'x');
+
+	sim::timer t1(sim, lt::seconds(1), [&](boost::system::error_code const&)
+	{ peer.connect(); });
+
+	sim::timer t2(sim, lt::seconds(2), [&](boost::system::error_code const&)
+	{
+		TEST_EQUAL(int(peer.last.ack_nr), 1);
+		for (int i = 4; i <= 12; ++i) peer.send_data(i, payload);
+	});
+
+	sim::timer t3(sim, lt::seconds(3), [&](boost::system::error_code const&)
+	{
+		// the session holds, and has SACKed, packets 4 to 12
+		TEST_EQUAL(int(peer.last.ack_nr), 1);
+		TEST_EQUAL(int(peer.last.extension), int(lt::aux::utp_sack));
+		TEST_CHECK(!peer.received_fin);
+
+		// this isn't a valid handshake, so it makes the session disconnect
+		peer.send_data(2, payload);
+	});
+
+	sim::timer t4(sim, lt::milliseconds(3500), [&](boost::system::error_code const&)
+	{
+		TEST_EQUAL(int(peer.last.ack_nr), 2);
+		TEST_CHECK(peer.received_fin);
+		peer.send_data(3, payload);
+	});
+
+	sim::timer t5(sim, lt::seconds(4), [&](boost::system::error_code const&)
+	{
+		TEST_EQUAL(int(peer.last.ack_nr), 12);
+		zombie = ses->abort();
+		ses.reset();
+		peer.close();
+	});
+
+	sim.run();
+}

@@ -988,7 +988,17 @@ bool utp_socket_impl::destroy()
 		 i != end;
 		 i = (i + 1) & ACK_MASK)
 	{
-		release_packet(m_inbuf.remove(i));
+		if (!m_inbuf.at(i)) continue;
+
+		// the remote may already have freed the packets that we SACKed, and
+		// can't resend those. Leave an empty packet in place of each one, so
+		// that our ack_nr can still pass it once the gap before it is filled.
+		// If our ack_nr stayed behind, the remote would ignore everything we
+		// send from then on, including our FIN
+		packet_ptr p = acquire_packet(0);
+		p->size = 0;
+		p->header_size = 0;
+		release_packet(m_inbuf.insert(i, std::move(p)));
 	}
 	m_buffered_incoming_bytes = 0;
 
