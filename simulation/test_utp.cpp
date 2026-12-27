@@ -443,8 +443,8 @@ TORRENT_TEST(utp_small_packets_slow_reader)
 		stream += char(i % num_pieces);
 	}
 
-	// 1 to 30 bytes per packet. Each group of 7 packets is sent in reverse, so 6
-	// of them wait in the reorder buffer before their payload is stored
+	// 1 to 30 bytes per packet. Every other group of 7 packets is sent in reverse,
+	// so 6 of them wait in the reorder buffer before the session can read them
 	std::vector<std::pair<int, std::vector<char>>> packets;
 	int seq_nr = 1;
 	for (std::size_t pos = 0; pos < stream.size();)
@@ -454,12 +454,8 @@ TORRENT_TEST(utp_small_packets_slow_reader)
 			, std::vector<char>(stream.data() + pos, stream.data() + pos + size));
 		pos += size;
 	}
-	for (auto i = packets.begin(); i != packets.end();)
-	{
-		auto const group_end = i + std::min(std::ptrdiff_t(7), packets.end() - i);
-		std::reverse(i, group_end);
-		i = group_end;
-	}
+	for (auto i = packets.begin(); packets.end() - i >= 14; i += 14)
+		std::reverse(i, i + 7);
 
 	sim::timer t1(sim, lt::seconds(1), [&](boost::system::error_code const&)
 	{ peer.connect(); });
@@ -495,7 +491,7 @@ TORRENT_TEST(utp_small_packets_slow_reader)
 		ses->post_session_stats();
 	});
 	sim::timer t3(sim, lt::seconds(7), [&](boost::system::error_code const&)
-	{ TEST_CHECK(received < num_have / 2); });
+	{ TEST_CHECK(received > 0 && received < num_have / 2); });
 
 	sim::timer t4(sim, lt::seconds(60), [&](boost::system::error_code const&)
 	{ ses->post_session_stats(); });
