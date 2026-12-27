@@ -42,6 +42,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #include "setup_swarm.hpp"
 #include "settings.hpp"
 #include "create_torrent.hpp"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -442,20 +443,36 @@ TORRENT_TEST(utp_small_packets_slow_reader)
 		stream += char(i % num_pieces);
 	}
 
+	// 1 to 30 bytes per packet. Each group of 7 packets is sent in reverse, so 6
+	// of them wait in the reorder buffer before their payload is stored
+	std::vector<std::pair<int, std::vector<char>>> packets;
+	int seq_nr = 1;
+	for (std::size_t pos = 0; pos < stream.size();)
+	{
+		std::size_t const size = std::min(std::size_t(seq_nr % 30 + 1), stream.size() - pos);
+		packets.emplace_back(++seq_nr
+			, std::vector<char>(stream.data() + pos, stream.data() + pos + size));
+		pos += size;
+	}
+	for (auto i = packets.begin(); i != packets.end();)
+	{
+		auto const group_end = i + std::min(std::ptrdiff_t(7), packets.end() - i);
+		std::reverse(i, group_end);
+		i = group_end;
+	}
+
 	sim::timer t1(sim, lt::seconds(1), [&](boost::system::error_code const&)
 	{ peer.connect(); });
 
-	// send 1 to 30 bytes per packet, one packet per millisecond
-	int seq_nr = 1;
+	// send one packet per millisecond
 	std::size_t sent = 0;
 	sim::asio::high_resolution_timer send_timer(ios);
 	std::function<void(boost::system::error_code const&)> send_next
 		= [&](boost::system::error_code const& ec)
 	{
-		if (ec || sent == stream.size()) return;
-		std::size_t const size = std::min(std::size_t(seq_nr % 30 + 1), stream.size() - sent);
-		peer.send_data(++seq_nr, {stream.data() + sent, stream.data() + sent + size});
-		sent += size;
+		if (ec || sent == packets.size()) return;
+		peer.send_data(packets[sent].first, packets[sent].second);
+		++sent;
 		send_timer.expires_after(lt::milliseconds(1));
 		send_timer.async_wait(send_next);
 	};
@@ -473,7 +490,7 @@ TORRENT_TEST(utp_small_packets_slow_reader)
 	sim::timer t2(sim, lt::seconds(6), [&](boost::system::error_code const&)
 	{
 		// everything is ACKed, although the session has read only some of it
-		TEST_EQUAL(sent, stream.size());
+		TEST_EQUAL(sent, packets.size());
 		TEST_EQUAL(int(peer.last.ack_nr), seq_nr);
 		ses->post_session_stats();
 	});
