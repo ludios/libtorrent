@@ -526,6 +526,10 @@ std::int64_t get_filesize(stat_cache& stat, file_index_t const file_index
 			{
 				if (fs.pad_file_at(file_index)) continue;
 
+				// the stat_cache reports every symlink as missing. They have no data
+				// to check, and initialize_storage() creates them
+				if (fs.file_flags(file_index) & file_storage::flag_symlink) continue;
+
 				// files with priority zero may not have been saved to disk at their
 				// expected location, but is likely to be in a partfile. Just exempt it
 				// from checking

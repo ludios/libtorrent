@@ -1167,6 +1167,41 @@ TORRENT_TEST(fastresume_file_shorter_than_completed_piece)
 	delete_dirs(save_path);
 }
 
+// the stat_cache reports every symlink as missing, which must not make the
+// resume data of a complete torrent with a symlink invalid
+TORRENT_TEST(fastresume_seed_with_symlink)
+{
+	int const resume_piece_size = 0x4000;
+	std::string const save_path = complete("temp_storage_symlink_resume");
+
+	file_storage fs;
+	fs.add_file(combine_path("test", "file"), resume_piece_size);
+	fs.add_file(combine_path("test", "link"), 0, file_storage::flag_symlink, 0
+		, combine_path("test", "file"));
+	fs.set_piece_length(resume_piece_size);
+	fs.set_num_pieces(aux::calc_num_pieces(fs));
+
+	add_torrent_params rd;
+	rd.have_pieces.resize(fs.num_pieces(), true);
+
+	delete_dirs(save_path);
+	error_code ec;
+	create_directories(combine_path(save_path, "test"), ec);
+	TEST_CHECK(!ec);
+	std::ofstream file(fs.file_path(0_file, save_path).c_str());
+	file << std::string(std::size_t(resume_piece_size), 'x');
+	file.close();
+
+	aux::vector<std::string, file_index_t> links;
+	aux::vector<download_priority_t, file_index_t> priorities;
+	stat_cache stat;
+	storage_error se;
+	TEST_CHECK(aux::verify_resume_data(rd, links, fs, priorities, stat, save_path, se));
+	TEST_CHECK(!se);
+
+	delete_dirs(save_path);
+}
+
 TORRENT_TEST(fastresume_pieces_end_before_missing_file)
 {
 	int const resume_piece_size = 0x4000;
