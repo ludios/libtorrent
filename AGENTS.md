@@ -58,11 +58,7 @@ To run commands in the background and then wait for them, end each command with 
 
 If git objects are broken: don't investigate, just try again in 7 seconds; if still broken: AskUserQuestion "Have you fixed it yet?" Y/N.
 
-# Avoid consuming tokens in excess
-
-Use `rg` in various ways until you know you need the rest of the file.
-
-Spending tokens is fine where there's some obvious way to parallelize work without reducing quality: go wild with subagents.
+If there's some obvious way to parallelize work without reducing quality, go wild with subagents.
 
 If you're Claude and are spending a lot of time in hairy / complex code, ask Astra for help, with `run_in_background` (Astra can take several minutes):
 
