@@ -78,6 +78,22 @@ TORRENT_TEST(is_local)
 	TEST_CHECK(!ec);
 }
 
+TORRENT_TEST(is_global)
+{
+	TEST_CHECK(is_global(make_address("14.14.251.63")));
+	TEST_CHECK(is_global(make_address("2001:db8::1")));
+	TEST_CHECK(is_global(make_address("::ffff:14.14.251.63")));
+
+	TEST_CHECK(!is_global(make_address("0.0.0.0")));
+	TEST_CHECK(!is_global(make_address("192.168.0.1")));
+	TEST_CHECK(!is_global(make_address("::")));
+	TEST_CHECK(!is_global(make_address("::1")));
+	TEST_CHECK(!is_global(make_address("fe80::1")));
+	TEST_CHECK(!is_global(make_address("::ffff:0.0.0.0")));
+	TEST_CHECK(!is_global(make_address("::ffff:127.0.0.1")));
+	TEST_CHECK(!is_global(make_address("::ffff:192.168.0.1")));
+}
+
 TORRENT_TEST(is_local_host)
 {
 	// loopback

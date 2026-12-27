@@ -54,8 +54,9 @@ namespace aux {
 		return !ec;
 	}
 
-	bool is_global(address const& a)
+	bool is_global(address const& addr)
 	{
+		address const a = normalize_address(addr);
 		if (a.is_v6())
 		{
 			// https://www.iana.org/assignments/ipv6-address-space/ipv6-address-space.xhtml
