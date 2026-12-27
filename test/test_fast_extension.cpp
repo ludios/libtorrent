@@ -792,6 +792,10 @@ TORRENT_TEST(allowed_fast_limit)
 	extensions = read_extension_handshake(s, recv_buffer);
 	int const ut_metadata = int(extensions["m"]["ut_metadata"].integer());
 
+	// duplicates don't count against the limit
+	for (int i = 0; i < 30; ++i)
+		send_allow_fast(s, 0);
+
 	// the first 30 pieces are kept, the rest are ignored
 	int const num_ignored = 10;
 	for (int i = 0; i < 30 + num_ignored; ++i)

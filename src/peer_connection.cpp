@@ -3516,6 +3516,12 @@ namespace libtorrent {
 				return;
 		}
 
+		// a duplicate must not take the place of another piece, and we only
+		// remove one entry once we have the piece
+		if (std::find(m_allowed_fast.begin(), m_allowed_fast.end(), index)
+			!= m_allowed_fast.end())
+			return;
+
 		// the peer decides how many pieces it allows us to request while
 		// choked, but there's a limit to how many of them we keep track of
 		if (int(m_allowed_fast.size()) >= 30)
