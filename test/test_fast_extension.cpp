@@ -802,8 +802,13 @@ TORRENT_TEST(allowed_fast_limit)
 	// response is a reject (2). We'll also receive requests (0) for the
 	// metadata.
 	send_ut_metadata_msg(s, ut_metadata, 0, 0);
-	while (read_ut_metadata_msg(s, recv_buffer)["msg_type"].integer() != 2)
-		;
+	for (;;)
+	{
+		entry const msg = read_ut_metadata_msg(s, recv_buffer);
+		// the connection was closed
+		if (msg.type() != entry::dictionary_t) return;
+		if (msg["msg_type"].integer() == 2) break;
+	}
 
 	int ignored = 0;
 	std::vector<alert*> alerts;
