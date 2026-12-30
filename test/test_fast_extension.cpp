@@ -272,7 +272,6 @@ void send_have_none(tcp::socket& s)
 	if (ec) TEST_ERROR(ec.message());
 }
 
-#ifndef TORRENT_DISABLE_EXTENSIONS
 void send_have(tcp::socket& s, int const piece)
 {
 	log("==> have: %d", piece);
@@ -285,7 +284,6 @@ void send_have(tcp::socket& s, int const piece)
 		, boost::asio::transfer_all(), ec);
 	if (ec) TEST_ERROR(ec.message());
 }
-#endif
 
 void send_dht_port(tcp::socket& s, int port)
 {
@@ -323,14 +321,15 @@ void send_bitfield(tcp::socket& s, char const* bits)
 	if (ec) TEST_ERROR(ec.message());
 }
 
-void do_handshake(tcp::socket& s, info_hash_t const& ih, char* buffer)
+void do_handshake(tcp::socket& s, info_hash_t const& ih, char* buffer, char const pid_fill = 'a')
 {
 	char handshake[] = "\x13" "BitTorrent protocol\0\0\0\0\0\x10\0\x04"
 		"                    " // space for info-hash
-		"aaaaaaaaaaaaaaaaaaaa"; // peer-id
+		"                    "; // space for peer-id
 	log("==> handshake");
 	error_code ec;
 	std::memcpy(handshake + 28, ih.v1.data(), 20);
+	std::memset(handshake + 48, pid_fill, 20);
 	boost::asio::write(s, boost::asio::buffer(handshake, sizeof(handshake) - 1)
 		, boost::asio::transfer_all(), ec);
 	if (ec)
@@ -827,6 +826,59 @@ TORRENT_TEST(allowed_fast_limit)
 	s.close();
 }
 #endif
+
+#ifndef TORRENT_DISABLE_SUPERSEEDING
+// until we have the metadata, the size of a peer's bitfield is whatever its
+// HAVE and BITFIELD messages made it. When the metadata is received, the
+// connections are initialized one at a time, and for a super seeding torrent
+// the first one asks all the other ones which pieces they have
+TORRENT_TEST(have_before_metadata_super_seeding)
+{
+	info_hash_t ih;
+	torrent_handle th;
+	std::shared_ptr<lt::session> ses;
+	io_context ios;
+	tcp::socket s1(ios);
+	auto const ti =
+		setup_peer(s1, ios, ih, ses, true, true, false, torrent_flags::super_seeding, &th);
+	TEST_CHECK(ti->num_pieces() > 1);
+
+	tcp::socket s2(ios);
+	error_code ec;
+	s2.connect(ep("127.0.0.1", ses->listen_port()), ec);
+	if (ec)
+		TEST_ERROR(ec.message());
+
+	char recv_buffer[1000];
+	do_handshake(s1, ih, recv_buffer);
+	do_handshake(s2, ih, recv_buffer, 'b');
+
+	// this makes the bitfield of each peer a single bit
+	send_have(s1, 0);
+	send_have(s2, 0);
+	if (!wait_for_counter(*ses, "ses.num_incoming_have", 2))
+	{
+		TEST_ERROR("expected two have messages");
+		return;
+	}
+	print_session_log(*ses);
+
+	TEST_CHECK(th.set_metadata(ti->info_section()));
+	print_session_log(*ses);
+
+	std::vector<peer_info> pi;
+	th.get_peer_info(pi);
+	TEST_EQUAL(int(pi.size()), 2);
+	for (auto const& p : pi)
+	{
+		TEST_EQUAL(p.pieces.size(), ti->num_pieces());
+		TEST_EQUAL(p.pieces.count(), 1);
+	}
+
+	s1.close();
+	s2.close();
+}
+#endif // TORRENT_DISABLE_SUPERSEEDING
 
 #ifndef TORRENT_DISABLE_PREDICTIVE_PIECES
 TORRENT_TEST(reject_predictive_piece_requests)
